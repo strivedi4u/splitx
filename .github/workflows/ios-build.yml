@@ -1,0 +1,146 @@
+name: 📱 iOS Build & Simulator Test
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch: # Allow manual trigger
+
+permissions:
+  contents: read
+
+env:
+  VITE_API_URL: https://splitx.azurewebsites.net/api
+
+jobs:
+  ios-build:
+    name: 🍎 Build & Test on iOS Simulator
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 📦 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: 📥 Install dependencies
+        run: npm ci
+
+      - name: 🏗️ Build web app
+        run: npm run build
+
+      - name: 🔄 Sync Capacitor iOS
+        run: npx cap sync ios
+
+      - name: 📋 List available simulators
+        run: |
+          xcrun simctl list devices available | grep -i iphone | head -10
+
+      - name: 🔧 Select Xcode version
+        run: |
+          sudo xcode-select -p
+          xcodebuild -version
+
+      - name: 📱 Resolve SPM dependencies
+        working-directory: ios/App
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project App.xcodeproj \
+            -scheme App \
+            -destination 'generic/platform=iOS Simulator'
+
+      - name: 🏗️ Build iOS app for Simulator
+        working-directory: ios/App
+        run: |
+          # Find an available iPhone simulator
+          SIMULATOR=$(xcrun simctl list devices available | grep "iPhone" | head -1 | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')
+          echo "Using simulator: $SIMULATOR"
+
+          xcodebuild build \
+            -project App.xcodeproj \
+            -scheme App \
+            -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -configuration Debug \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -20
+
+      - name: 🚀 Boot simulator & install app
+        working-directory: ios/App
+        run: |
+          # Find an available iPhone simulator
+          SIMULATOR=$(xcrun simctl list devices available | grep "iPhone" | head -1 | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')
+          echo "Using simulator: $SIMULATOR"
+
+          # Boot the simulator
+          xcrun simctl boot "$SIMULATOR" || true
+          echo "✅ Simulator booted"
+
+          # Find the built .app
+          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "App.app" -path "*/Debug-iphonesimulator/*" | head -1)
+          echo "App path: $APP_PATH"
+
+          if [ -z "$APP_PATH" ]; then
+            echo "❌ Could not find built .app"
+            exit 1
+          fi
+
+          # Install the app on simulator
+          xcrun simctl install "$SIMULATOR" "$APP_PATH"
+          echo "✅ App installed on simulator"
+
+          # Launch the app
+          xcrun simctl launch "$SIMULATOR" com.splitx.app
+          echo "✅ App launched"
+
+          # Wait for app to load
+          sleep 5
+
+          # Take a screenshot
+          xcrun simctl io "$SIMULATOR" screenshot screenshot.png
+          echo "✅ Screenshot captured"
+
+          # Shutdown simulator
+          xcrun simctl shutdown "$SIMULATOR" || true
+
+      - name: 📸 Upload simulator screenshot
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-screenshot
+          path: ios/App/screenshot.png
+          retention-days: 7
+
+      - name: 📦 Export .app artifact
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: splitx-ios-simulator-app
+          path: |
+            ~/Library/Developer/Xcode/DerivedData/**/Build/Products/Debug-iphonesimulator/App.app
+          retention-days: 14
+
+  ios-build-summary:
+    name: ✅ iOS Build Summary
+    runs-on: ubuntu-latest
+    needs: ios-build
+    if: always()
+    steps:
+      - name: 📊 Build Result
+        run: |
+          if [ "${{ needs.ios-build.result }}" = "success" ]; then
+            echo "🎉 iOS build and simulator test PASSED!"
+            echo "📱 App was built, installed, and launched on iOS Simulator"
+            echo "📸 Screenshot available in artifacts"
+          else
+            echo "❌ iOS build or simulator test FAILED"
+            echo "Check the ios-build job logs for details"
+            exit 1
+          fi
