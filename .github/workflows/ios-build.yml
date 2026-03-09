@@ -122,15 +122,16 @@ jobs:
           path: ios/App/screenshot.png
           retention-days: 7
 
-      - name: 📦 Zip simulator .app for download
+      - name: 📦 Prepare simulator .app for download
         run: |
           APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "App.app" -path "*/Debug-iphonesimulator/*" | head -1)
           echo "Found app at: $APP_PATH"
           mkdir -p ${{ runner.temp }}/simulator-app
-          cp -r "$APP_PATH" ${{ runner.temp }}/simulator-app/
+          cp -r "$APP_PATH" "${{ runner.temp }}/simulator-app/SplitX.app"
+          # Create a clean zip with .app at root for Appetize.io
           cd ${{ runner.temp }}/simulator-app
-          zip -r ${{ runner.temp }}/SplitX-Simulator.zip App.app
-          echo "✅ Simulator .app zipped"
+          zip -r ${{ runner.temp }}/SplitX-Simulator.zip SplitX.app
+          echo "✅ SplitX-Simulator.zip ready for Appetize.io"
           ls -lh ${{ runner.temp }}/SplitX-Simulator.zip
 
       - name: 📤 Upload simulator .app artifact
@@ -140,6 +141,7 @@ jobs:
           name: SplitX-iOS-Simulator
           path: ${{ runner.temp }}/SplitX-Simulator.zip
           retention-days: 30
+          compression-level: 0
 
   ios-build-summary:
     name: ✅ iOS Build Summary
