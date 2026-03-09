@@ -15,9 +15,9 @@ env:
 
 jobs:
   ios-build:
-    name: 🍎 Build & Test on iOS Simulator
+    name: 🍎 Build iOS .ipa & Test on Simulator
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: 📥 Checkout code
@@ -38,14 +38,8 @@ jobs:
       - name: 🔄 Sync Capacitor iOS
         run: npx cap sync ios
 
-      - name: 📋 List available simulators
-        run: |
-          xcrun simctl list devices available | grep -i iphone | head -10
-
-      - name: 🔧 Select Xcode version
-        run: |
-          sudo xcode-select -p
-          xcodebuild -version
+      - name: 🔧 Xcode version
+        run: xcodebuild -version
 
       - name: 📱 Resolve SPM dependencies
         working-directory: ios/App
@@ -53,12 +47,50 @@ jobs:
           xcodebuild -resolvePackageDependencies \
             -project App.xcodeproj \
             -scheme App \
-            -destination 'generic/platform=iOS Simulator'
+            -destination 'generic/platform=iOS'
 
-      - name: 🏗️ Build iOS app for Simulator
+      - name: 📦 Archive iOS app
         working-directory: ios/App
         run: |
-          # Find an available iPhone simulator
+          xcodebuild archive \
+            -project App.xcodeproj \
+            -scheme App \
+            -archivePath ${{ runner.temp }}/SplitX.xcarchive \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_ENTITLEMENTS="" \
+            | tail -30
+
+      - name: 📲 Create .ipa from archive
+        run: |
+          ARCHIVE="${{ runner.temp }}/SplitX.xcarchive"
+          IPA_DIR="${{ runner.temp }}/ipa"
+          mkdir -p "$IPA_DIR/Payload"
+
+          # Copy .app from archive to Payload
+          cp -r "$ARCHIVE/Products/Applications/App.app" "$IPA_DIR/Payload/"
+
+          # Create .ipa (it's just a zip with Payload/ inside)
+          cd "$IPA_DIR"
+          zip -r "${{ runner.temp }}/SplitX.ipa" Payload
+          echo "✅ SplitX.ipa created"
+          ls -lh "${{ runner.temp }}/SplitX.ipa"
+
+      - name: 📤 Upload .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SplitX-iOS
+          path: ${{ runner.temp }}/SplitX.ipa
+          retention-days: 30
+
+      - name: 🚀 Test on iOS Simulator
+        working-directory: ios/App
+        run: |
+          # Build separately for simulator (architecture differs)
           SIMULATOR=$(xcrun simctl list devices available | grep "iPhone" | head -1 | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')
           echo "Using simulator: $SIMULATOR"
 
@@ -70,45 +102,17 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            | tail -20
+            | tail -10
 
-      - name: 🚀 Boot simulator & install app
-        working-directory: ios/App
-        run: |
-          # Find an available iPhone simulator
-          SIMULATOR=$(xcrun simctl list devices available | grep "iPhone" | head -1 | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')
-          echo "Using simulator: $SIMULATOR"
-
-          # Boot the simulator
+          # Boot, install, launch
           xcrun simctl boot "$SIMULATOR" || true
-          echo "✅ Simulator booted"
-
-          # Find the built .app
           APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "App.app" -path "*/Debug-iphonesimulator/*" | head -1)
-          echo "App path: $APP_PATH"
-
-          if [ -z "$APP_PATH" ]; then
-            echo "❌ Could not find built .app"
-            exit 1
-          fi
-
-          # Install the app on simulator
           xcrun simctl install "$SIMULATOR" "$APP_PATH"
-          echo "✅ App installed on simulator"
-
-          # Launch the app
           xcrun simctl launch "$SIMULATOR" com.splitx.app
-          echo "✅ App launched"
-
-          # Wait for app to load
           sleep 5
-
-          # Take a screenshot
           xcrun simctl io "$SIMULATOR" screenshot screenshot.png
-          echo "✅ Screenshot captured"
-
-          # Shutdown simulator
           xcrun simctl shutdown "$SIMULATOR" || true
+          echo "✅ Simulator test complete"
 
       - name: 📸 Upload simulator screenshot
         uses: actions/upload-artifact@v4
@@ -117,15 +121,6 @@ jobs:
           name: ios-simulator-screenshot
           path: ios/App/screenshot.png
           retention-days: 7
-
-      - name: 📦 Export .app artifact
-        uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: splitx-ios-simulator-app
-          path: |
-            ~/Library/Developer/Xcode/DerivedData/**/Build/Products/Debug-iphonesimulator/App.app
-          retention-days: 14
 
   ios-build-summary:
     name: ✅ iOS Build Summary
@@ -137,8 +132,9 @@ jobs:
         run: |
           if [ "${{ needs.ios-build.result }}" = "success" ]; then
             echo "🎉 iOS build and simulator test PASSED!"
-            echo "📱 App was built, installed, and launched on iOS Simulator"
+            echo "📱 SplitX.ipa built successfully"
             echo "📸 Screenshot available in artifacts"
+            echo "📦 Download SplitX-iOS artifact for the .ipa file"
           else
             echo "❌ iOS build or simulator test FAILED"
             echo "Check the ios-build job logs for details"
