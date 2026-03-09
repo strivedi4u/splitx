@@ -122,6 +122,25 @@ jobs:
           path: ios/App/screenshot.png
           retention-days: 7
 
+      - name: 📦 Zip simulator .app for download
+        run: |
+          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "App.app" -path "*/Debug-iphonesimulator/*" | head -1)
+          echo "Found app at: $APP_PATH"
+          mkdir -p ${{ runner.temp }}/simulator-app
+          cp -r "$APP_PATH" ${{ runner.temp }}/simulator-app/
+          cd ${{ runner.temp }}/simulator-app
+          zip -r ${{ runner.temp }}/SplitX-Simulator.zip App.app
+          echo "✅ Simulator .app zipped"
+          ls -lh ${{ runner.temp }}/SplitX-Simulator.zip
+
+      - name: 📤 Upload simulator .app artifact
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: SplitX-iOS-Simulator
+          path: ${{ runner.temp }}/SplitX-Simulator.zip
+          retention-days: 30
+
   ios-build-summary:
     name: ✅ iOS Build Summary
     runs-on: ubuntu-latest
