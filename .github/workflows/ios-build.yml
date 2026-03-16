@@ -1,23 +1,26 @@
-name: 📱 iOS Build & Simulator Test
+name: 📱 iOS Build & Free Distribution
 
 on:
   push:
     branches: [master, main]
   pull_request:
     branches: [master, main]
-  workflow_dispatch: # Allow manual trigger
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # needed for GitHub Release creation
 
 env:
   VITE_API_URL: https://splitx.azurewebsites.net/api
 
 jobs:
   ios-build:
-    name: 🍎 Build iOS .ipa & Test on Simulator
+    name: 🍎 Build iOS App
     runs-on: macos-latest
     timeout-minutes: 40
+    outputs:
+      appetize_url: ${{ steps.appetize.outputs.url }}
+      release_tag: ${{ steps.tag.outputs.tag }}
 
     steps:
       - name: 📥 Checkout code
@@ -49,7 +52,94 @@ jobs:
             -scheme App \
             -destination 'generic/platform=iOS'
 
-      - name: 📦 Archive iOS app
+      # ─── Simulator build (free, no signing needed) ────────────────────────
+      - name: 🖥️ Build for iOS Simulator
+        working-directory: ios/App
+        run: |
+          SIMULATOR=$(xcrun simctl list devices available | grep "iPhone" | head -1 | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')
+          echo "Using simulator: $SIMULATOR"
+          echo "SIMULATOR_ID=$SIMULATOR" >> $GITHUB_ENV
+
+          xcodebuild build \
+            -project App.xcodeproj \
+            -scheme App \
+            -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -configuration Release \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -15
+
+      - name: 🚀 Run on iOS Simulator & screenshot
+        run: |
+          SIMULATOR=${{ env.SIMULATOR_ID }}
+          xcrun simctl boot "$SIMULATOR" || true
+
+          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData \
+            -name "App.app" -path "*/Release-iphonesimulator/*" | head -1)
+          # fallback to Debug
+          [ -z "$APP_PATH" ] && APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData \
+            -name "App.app" -path "*/Debug-iphonesimulator/*" | head -1)
+          echo "App: $APP_PATH"
+
+          xcrun simctl install "$SIMULATOR" "$APP_PATH"
+          xcrun simctl launch "$SIMULATOR" com.splitx.app
+          sleep 6
+          xcrun simctl io "$SIMULATOR" screenshot ${{ runner.temp }}/screenshot.png
+          xcrun simctl shutdown "$SIMULATOR" || true
+          echo "✅ Simulator test complete"
+
+      - name: 📸 Upload simulator screenshot
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-screenshot
+          path: ${{ runner.temp }}/screenshot.png
+          retention-days: 7
+
+      # ─── Package simulator .app as zip (for Appetize.io) ──────────────────
+      - name: 📦 Package simulator .app for Appetize.io
+        run: |
+          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData \
+            -name "App.app" -path "*/Release-iphonesimulator/*" | head -1)
+          [ -z "$APP_PATH" ] && APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData \
+            -name "App.app" -path "*/Debug-iphonesimulator/*" | head -1)
+
+          mkdir -p ${{ runner.temp }}/simulator-app
+          cp -r "$APP_PATH" "${{ runner.temp }}/simulator-app/SplitX.app"
+          cd ${{ runner.temp }}/simulator-app
+          zip -r ${{ runner.temp }}/SplitX-Simulator.zip SplitX.app
+          echo "✅ SplitX-Simulator.zip ready"
+          ls -lh ${{ runner.temp }}/SplitX-Simulator.zip
+
+      # ─── Appetize.io free upload (live iOS demo in browser) ────────────────
+      - name: 🌐 Upload to Appetize.io (free live demo)
+        id: appetize
+        if: ${{ secrets.APPETIZE_API_TOKEN != '' }}
+        run: |
+          # If an existing app key is stored, update it (keeps same URL)
+          if [ -n "${{ secrets.APPETIZE_APP_KEY }}" ]; then
+            RESPONSE=$(curl -s -X POST \
+              "https://api.appetize.io/v1/apps/${{ secrets.APPETIZE_APP_KEY }}" \
+              -F "file=@${{ runner.temp }}/SplitX-Simulator.zip" \
+              -F "platform=ios" \
+              -u "${{ secrets.APPETIZE_API_TOKEN }}:")
+          else
+            RESPONSE=$(curl -s -X POST \
+              "https://api.appetize.io/v1/apps" \
+              -F "file=@${{ runner.temp }}/SplitX-Simulator.zip" \
+              -F "platform=ios" \
+              -u "${{ secrets.APPETIZE_API_TOKEN }}:")
+          fi
+
+          echo "Appetize response: $RESPONSE"
+          PUBLIC_KEY=$(echo "$RESPONSE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('publicKey',''))")
+          APP_URL="https://appetize.io/app/$PUBLIC_KEY"
+          echo "url=$APP_URL" >> $GITHUB_OUTPUT
+          echo "✅ Live demo: $APP_URL"
+
+      # ─── Archive (unsigned) for download ──────────────────────────────────
+      - name: 📦 Archive iOS app (unsigned, for download only)
         working-directory: ios/App
         run: |
           xcodebuild archive \
@@ -63,87 +153,78 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_ENTITLEMENTS="" \
-            | tail -30
+            | tail -20
 
-      - name: 📲 Create .ipa from archive
+      - name: 📲 Package unsigned .ipa
         run: |
           ARCHIVE="${{ runner.temp }}/SplitX.xcarchive"
           IPA_DIR="${{ runner.temp }}/ipa"
           mkdir -p "$IPA_DIR/Payload"
-
-          # Copy .app from archive to Payload
-          cp -r "$ARCHIVE/Products/Applications/App.app" "$IPA_DIR/Payload/"
-
-          # Create .ipa (it's just a zip with Payload/ inside)
+          APP=$(find "$ARCHIVE/Products/Applications" -name "*.app" | head -1)
+          cp -r "$APP" "$IPA_DIR/Payload/SplitX.app"
           cd "$IPA_DIR"
           zip -r "${{ runner.temp }}/SplitX.ipa" Payload
-          echo "✅ SplitX.ipa created"
           ls -lh "${{ runner.temp }}/SplitX.ipa"
+          echo "ℹ️  This .ipa is unsigned. For Diawi/real device install, sign it locally with:"
+          echo "   • Xcode (free Apple ID) → Product > Archive > Distribute App"
+          echo "   • Or: Sideloadly / AltStore on your Mac/PC"
 
+      # ─── Upload artifacts ─────────────────────────────────────────────────
       - name: 📤 Upload .ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SplitX-iOS
+          name: SplitX-iOS-unsigned
           path: ${{ runner.temp }}/SplitX.ipa
           retention-days: 30
 
-      - name: 🚀 Test on iOS Simulator
-        working-directory: ios/App
-        run: |
-          # Build separately for simulator (architecture differs)
-          SIMULATOR=$(xcrun simctl list devices available | grep "iPhone" | head -1 | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')
-          echo "Using simulator: $SIMULATOR"
-
-          xcodebuild build \
-            -project App.xcodeproj \
-            -scheme App \
-            -destination "platform=iOS Simulator,id=$SIMULATOR" \
-            -configuration Debug \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            | tail -10
-
-          # Boot, install, launch
-          xcrun simctl boot "$SIMULATOR" || true
-          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "App.app" -path "*/Debug-iphonesimulator/*" | head -1)
-          xcrun simctl install "$SIMULATOR" "$APP_PATH"
-          xcrun simctl launch "$SIMULATOR" com.splitx.app
-          sleep 5
-          xcrun simctl io "$SIMULATOR" screenshot screenshot.png
-          xcrun simctl shutdown "$SIMULATOR" || true
-          echo "✅ Simulator test complete"
-
-      - name: 📸 Upload simulator screenshot
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ios-simulator-screenshot
-          path: ios/App/screenshot.png
-          retention-days: 7
-
-      - name: 📦 Prepare simulator .app for download
-        run: |
-          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "App.app" -path "*/Debug-iphonesimulator/*" | head -1)
-          echo "Found app at: $APP_PATH"
-          mkdir -p ${{ runner.temp }}/simulator-app
-          cp -r "$APP_PATH" "${{ runner.temp }}/simulator-app/SplitX.app"
-          # Create a clean zip with .app at root for Appetize.io
-          cd ${{ runner.temp }}/simulator-app
-          zip -r ${{ runner.temp }}/SplitX-Simulator.zip SplitX.app
-          echo "✅ SplitX-Simulator.zip ready for Appetize.io"
-          ls -lh ${{ runner.temp }}/SplitX-Simulator.zip
-
       - name: 📤 Upload simulator .app artifact
         uses: actions/upload-artifact@v4
-        if: success()
         with:
           name: SplitX-iOS-Simulator
           path: ${{ runner.temp }}/SplitX-Simulator.zip
           retention-days: 30
           compression-level: 0
 
-  ios-build-summary:
+      # ─── GitHub Release (free permanent storage & download link) ──────────
+      - name: 🏷️ Generate release tag
+        id: tag
+        if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+        run: |
+          TAG="ios-build-$(date +%Y%m%d-%H%M%S)"
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "TAG=$TAG" >> $GITHUB_ENV
+
+      - name: 🚀 Create GitHub Release with artifacts
+        if: (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.tag.outputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: "SplitX iOS Build ${{ steps.tag.outputs.tag }}"
+          body: |
+            ## 📱 SplitX iOS Build
+
+            ### 🌐 Live Demo (no install needed)
+            ${{ steps.appetize.outputs.url && format('▶️ [Run in browser on Appetize.io]({0})', steps.appetize.outputs.url) || '⚠️ Add `APPETIZE_API_TOKEN` secret to enable live demo' }}
+
+            ### 📥 Download
+            | File | Use |
+            |---|---|
+            | `SplitX-iOS-Simulator.zip` | Upload to [Appetize.io](https://appetize.io) manually for browser demo |
+            | `SplitX-iOS-unsigned.ipa` | Sign locally with Xcode (free Apple ID) → install via Sideloadly/AltStore |
+
+            ### 🆓 Free Install on Real Device (no Apple Developer account)
+            1. Download `SplitX-iOS-unsigned.ipa`
+            2. Install **[Sideloadly](https://sideloadly.io)** (free, Windows/Mac)
+            3. Connect iPhone via USB → drag .ipa into Sideloadly → sign with your free Apple ID
+            4. Trust the app on your iPhone: Settings → General → VPN & Device Management
+          files: |
+            ${{ runner.temp }}/SplitX.ipa
+            ${{ runner.temp }}/SplitX-Simulator.zip
+          draft: false
+          prerelease: false
+
+  # ─── Summary ──────────────────────────────────────────────────────────────
+  ios-summary:
     name: ✅ iOS Build Summary
     runs-on: ubuntu-latest
     needs: ios-build
@@ -152,12 +233,14 @@ jobs:
       - name: 📊 Build Result
         run: |
           if [ "${{ needs.ios-build.result }}" = "success" ]; then
-            echo "🎉 iOS build and simulator test PASSED!"
-            echo "📱 SplitX.ipa built successfully"
-            echo "📸 Screenshot available in artifacts"
-            echo "📦 Download SplitX-iOS artifact for the .ipa file"
+            echo "🎉 iOS build PASSED!"
+            echo ""
+            echo "📦 Artifacts: SplitX-iOS-unsigned + SplitX-iOS-Simulator"
+            APPETIZE="${{ needs.ios-build.outputs.appetize_url }}"
+            [ -n "$APPETIZE" ] && echo "🌐 Live demo: $APPETIZE"
+            TAG="${{ needs.ios-build.outputs.release_tag }}"
+            [ -n "$TAG" ] && echo "🏷️  GitHub Release: $TAG"
           else
-            echo "❌ iOS build or simulator test FAILED"
-            echo "Check the ios-build job logs for details"
+            echo "❌ iOS build FAILED — check ios-build job logs"
             exit 1
           fi
