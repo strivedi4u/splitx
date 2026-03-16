@@ -5,7 +5,7 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "splitx-ios-simulator-app", "ios", "android"] },
+  { ignores: ["dist", "splitx-ios-simulator-app", "ios", "android", "tailwind.config.ts", "vite.config.ts", "postcss.config.js"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

@@ -114,7 +114,7 @@ export async function showDeviceNotification(data: DeviceNotifData): Promise<voi
   const channelId = isBroadcast ? 'splitx_broadcast' : 'splitx_main';
 
   // Build notification body
-  let title = data.title || 'SplitX';
+  const title = data.title || 'SplitX';
   let body = data.message || '';
 
   // Enhance body with context

@@ -18,6 +18,9 @@ jobs:
     name: 🍎 Build iOS App
     runs-on: macos-latest
     timeout-minutes: 40
+    env:
+      APPETIZE_TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
+      APPETIZE_APP_KEY: ${{ secrets.APPETIZE_APP_KEY }}
     outputs:
       appetize_url: ${{ steps.appetize.outputs.url }}
       release_tag: ${{ steps.tag.outputs.tag }}
@@ -115,28 +118,28 @@ jobs:
       # ─── Appetize.io free upload (live iOS demo in browser) ────────────────
       - name: 🌐 Upload to Appetize.io (free live demo)
         id: appetize
-        if: ${{ secrets.APPETIZE_API_TOKEN != '' }}
+        if: env.APPETIZE_TOKEN != ''
         run: |
           # If an existing app key is stored, update it (keeps same URL)
-          if [ -n "${{ secrets.APPETIZE_APP_KEY }}" ]; then
+          if [ -n "$APPETIZE_APP_KEY" ]; then
             RESPONSE=$(curl -s -X POST \
-              "https://api.appetize.io/v1/apps/${{ secrets.APPETIZE_APP_KEY }}" \
+              "https://api.appetize.io/v1/apps/$APPETIZE_APP_KEY" \
               -F "file=@${{ runner.temp }}/SplitX-Simulator.zip" \
               -F "platform=ios" \
-              -u "${{ secrets.APPETIZE_API_TOKEN }}:")
+              -u "$APPETIZE_TOKEN:")
           else
             RESPONSE=$(curl -s -X POST \
               "https://api.appetize.io/v1/apps" \
               -F "file=@${{ runner.temp }}/SplitX-Simulator.zip" \
               -F "platform=ios" \
-              -u "${{ secrets.APPETIZE_API_TOKEN }}:")
+              -u "$APPETIZE_TOKEN:")
           fi
 
           echo "Appetize response: $RESPONSE"
           PUBLIC_KEY=$(echo "$RESPONSE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('publicKey',''))")
           APP_URL="https://appetize.io/app/$PUBLIC_KEY"
           echo "url=$APP_URL" >> $GITHUB_OUTPUT
-          echo "✅ Live demo: $APP_URL"
+          echo "Live demo: $APP_URL"
 
       # ─── Archive (unsigned) for download ──────────────────────────────────
       - name: 📦 Archive iOS app (unsigned, for download only)
