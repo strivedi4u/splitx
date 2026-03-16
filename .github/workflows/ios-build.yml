@@ -195,30 +195,30 @@ jobs:
           echo "TAG=$TAG" >> $GITHUB_ENV
 
       - name: 🚀 Create GitHub Release with artifacts
-        if: (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.tag.outputs.tag != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          name: "SplitX iOS Build ${{ steps.tag.outputs.tag }}"
-          body: |
-            ## SplitX iOS Build
+        if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPETIZE_URL: ${{ steps.appetize.outputs.url }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          NOTES="SplitX iOS Build - $(date '+%Y-%m-%d %H:%M UTC')
 
-            ### Live Demo (no install needed)
-            ${{ steps.appetize.outputs.url != '' && steps.appetize.outputs.url || 'Add APPETIZE_API_TOKEN secret to enable live demo' }}
+          Live Demo: ${APPETIZE_URL:-'Add APPETIZE_API_TOKEN secret to enable live demo'}
 
-            ### Free Install on Real Device (no Apple Developer account needed)
-            1. Download SplitX-iOS-unsigned.ipa from artifacts below
-            2. Install Sideloadly (free, Windows/Mac) from https://sideloadly.io
-            3. Connect iPhone via USB, drag .ipa into Sideloadly, sign with free Apple ID
-            4. Trust app on iPhone: Settings > General > VPN & Device Management
+          Free Install on Real Device (no Apple Developer account needed):
+          1. Download SplitX-iOS-unsigned.ipa below
+          2. Install Sideloadly (free) from https://sideloadly.io
+          3. Connect iPhone via USB, drag .ipa into Sideloadly, sign with free Apple ID
+          4. Trust app: Settings > General > VPN and Device Management
 
-            ### Simulator Demo
-            Download SplitX-iOS-Simulator.zip and upload to https://appetize.io for browser-based testing
-          files: |
-            ${{ runner.temp }}/SplitX.ipa
-            ${{ runner.temp }}/SplitX-Simulator.zip
-          draft: false
-          prerelease: false
+          Simulator Demo: Download SplitX-iOS-Simulator.zip, upload to appetize.io"
+
+          gh release create "$TAG" \
+            "${{ runner.temp }}/SplitX.ipa#SplitX-iOS-unsigned.ipa" \
+            "${{ runner.temp }}/SplitX-Simulator.zip#SplitX-iOS-Simulator.zip" \
+            --title "SplitX iOS Build $TAG" \
+            --notes "$NOTES"
+          echo "Release created: $TAG"
 
   # ─── Summary ──────────────────────────────────────────────────────────────
   ios-summary:
