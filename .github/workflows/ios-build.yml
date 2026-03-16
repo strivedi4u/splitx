@@ -201,22 +201,19 @@ jobs:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: "SplitX iOS Build ${{ steps.tag.outputs.tag }}"
           body: |
-            ## 📱 SplitX iOS Build
+            ## SplitX iOS Build
 
-            ### 🌐 Live Demo (no install needed)
-            ${{ steps.appetize.outputs.url && format('▶️ [Run in browser on Appetize.io]({0})', steps.appetize.outputs.url) || '⚠️ Add `APPETIZE_API_TOKEN` secret to enable live demo' }}
+            ### Live Demo (no install needed)
+            ${{ steps.appetize.outputs.url != '' && steps.appetize.outputs.url || 'Add APPETIZE_API_TOKEN secret to enable live demo' }}
 
-            ### 📥 Download
-            | File | Use |
-            |---|---|
-            | `SplitX-iOS-Simulator.zip` | Upload to [Appetize.io](https://appetize.io) manually for browser demo |
-            | `SplitX-iOS-unsigned.ipa` | Sign locally with Xcode (free Apple ID) → install via Sideloadly/AltStore |
+            ### Free Install on Real Device (no Apple Developer account needed)
+            1. Download SplitX-iOS-unsigned.ipa from artifacts below
+            2. Install Sideloadly (free, Windows/Mac) from https://sideloadly.io
+            3. Connect iPhone via USB, drag .ipa into Sideloadly, sign with free Apple ID
+            4. Trust app on iPhone: Settings > General > VPN & Device Management
 
-            ### 🆓 Free Install on Real Device (no Apple Developer account)
-            1. Download `SplitX-iOS-unsigned.ipa`
-            2. Install **[Sideloadly](https://sideloadly.io)** (free, Windows/Mac)
-            3. Connect iPhone via USB → drag .ipa into Sideloadly → sign with your free Apple ID
-            4. Trust the app on your iPhone: Settings → General → VPN & Device Management
+            ### Simulator Demo
+            Download SplitX-iOS-Simulator.zip and upload to https://appetize.io for browser-based testing
           files: |
             ${{ runner.temp }}/SplitX.ipa
             ${{ runner.temp }}/SplitX-Simulator.zip

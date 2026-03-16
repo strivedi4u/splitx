@@ -46,6 +46,12 @@ android/.gradle/
 *.keystore
 !android/app/debug.keystore
 
+# ── iOS build artifacts ───────────────────────────────
+splitx-ios-simulator-app/
+*.ipa
+*.xcarchive
+backend/downloads/*.ipa
+
 # ── Backend runtime data ─────────────────────────────
 backend/data/*.json
 !backend/data/.gitkeep

@@ -47,8 +47,6 @@ export default function UpdateChecker() {
       compareSemver(APP_VERSION, versionData.minSupported) < 0);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setInterval>;
-
     const check = async () => {
       try {
         const res = await fetch(`${API_BASE}/version`);
@@ -64,7 +62,7 @@ export default function UpdateChecker() {
     check();
 
     // Periodic re-check
-    timer = setInterval(check, CHECK_INTERVAL);
+    const timer = setInterval(check, CHECK_INTERVAL);
 
     return () => clearInterval(timer);
   }, []);
